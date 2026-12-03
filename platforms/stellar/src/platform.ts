@@ -54,6 +54,23 @@ const OUTCOME_MARGIN_MS = 60_000;
 // network, ends in StellarTxOutcomeUnknownError.
 const MAX_BOUND_WAIT_MS = 5 * 60_000;
 
+// How long the platform waits for one RPC call before it counts as failed, so a stalled RPC cannot
+// hang a read, a send or the wait for its outcome. stellar-sdk's RPC client ignores its own
+// `timeout` option.
+const RPC_CALL_TIMEOUT_MS = 30_000;
+
+// Settles as `call` does, or rejects when `call` has not settled within RPC_CALL_TIMEOUT_MS.
+function withTimeout<T>(call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`No RPC answer in ${RPC_CALL_TIMEOUT_MS} ms`)),
+      RPC_CALL_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([call, stalled]).finally(() => clearTimeout(timer));
+}
+
 /**
  * Thrown when a submitted transaction may have landed or may still land, so it is reported
  * neither as succeeded nor as failed.
@@ -159,7 +176,7 @@ export class StellarPlatform<N extends Network>
   }
 
   static async getLatestBlock(rpc: SorobanRpc.Server): Promise<number> {
-    const { sequence } = await rpc.getLatestLedger();
+    const { sequence } = await withTimeout(rpc.getLatestLedger());
     return sequence;
   }
 
@@ -173,7 +190,7 @@ export class StellarPlatform<N extends Network>
     rpc: SorobanRpc.Server,
     stxns: SignedTx[],
   ): Promise<TxHash[]> {
-    const { passphrase } = await rpc.getNetwork();
+    const { passphrase } = await withTimeout(rpc.getNetwork());
     const txhashes: TxHash[] = [];
     for (const stxn of stxns)
       txhashes.push(
@@ -205,7 +222,7 @@ export class StellarPlatform<N extends Network>
     // errors.
     let cause: unknown;
     const attempt = <T>(call: Promise<T>) =>
-      call.catch((e: unknown) => {
+      withTimeout(call).catch((e: unknown) => {
         cause ??= e;
         return undefined;
       });
@@ -278,7 +295,7 @@ export class StellarPlatform<N extends Network>
   static async chainFromRpc(rpc: SorobanRpc.Server): Promise<[Network, StellarChains]> {
     let answer = rpcNetworks.get(rpc);
     if (!answer) {
-      answer = rpc.getNetwork();
+      answer = withTimeout(rpc.getNetwork());
       rpcNetworks.set(rpc, answer);
       answer.catch(() => rpcNetworks.delete(rpc));
     }
@@ -308,7 +325,7 @@ export class StellarPlatform<N extends Network>
       .addOperation(new Contract(contractId).call(method, ...args))
       .setTimeout(30)
       .build();
-    const sim = await rpc.simulateTransaction(tx);
+    const sim = await withTimeout(rpc.simulateTransaction(tx));
     if (SorobanRpc.Api.isSimulationError(sim))
       throw new Error(`Simulation failed for ${method}: ${sim.error}`);
     if (!sim.result) throw new Error(`Simulation of ${method} returned no result`);

@@ -251,6 +251,15 @@ describe("StellarPlatform.sendAndConfirm", () => {
     expect(Date.now()).toBe((BOUND - 30 + 5 * 60 + 60) * 1000);
   });
 
+  it("gives up on an rpc call that does not answer and polls again", async () => {
+    const stalled = new Promise(() => {});
+    const rpc = {
+      sendTransaction: () => stalled,
+      getTransaction: jest.fn().mockReturnValueOnce(stalled).mockResolvedValue(landed(tx)),
+    };
+    expect(await outcome(rpc)).toBe(HASH);
+  });
+
   it("keeps the first rpc error as the cause of an unknown outcome", async () => {
     const down = new Error("401 Unauthorized");
     const rpc = rpcWith({ send: down, polls: [new Error("socket hang up")] });
@@ -330,6 +339,21 @@ describe("StellarPlatform.chainFromRpc", () => {
     await expect(StellarPlatform.chainFromRpc(rpc as any)).rejects.toThrow("socket hang up");
     expect(await StellarPlatform.chainFromRpc(rpc as any)).toEqual(["Testnet", "Stellar"]);
     expect(rpc.getNetwork).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("StellarPlatform.chainFromRpc after a stalled answer", () => {
+  it("gives up on it and asks again", async () => {
+    const rpc = {
+      getNetwork: jest
+        .fn()
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValue({ passphrase: Networks.TESTNET }),
+    };
+    const first = StellarPlatform.chainFromRpc(rpc as any).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(await first).toEqual(new Error("No RPC answer in 30000 ms"));
+    expect(await StellarPlatform.chainFromRpc(rpc as any)).toEqual(["Testnet", "Stellar"]);
   });
 });
 
