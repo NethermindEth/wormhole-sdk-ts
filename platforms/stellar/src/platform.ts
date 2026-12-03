@@ -238,6 +238,12 @@ export class StellarPlatform<N extends Network>
         cause ??= e;
         return undefined;
       });
+    // The rpc client may use another copy of stellar-sdk, whose XDR enums fail this copy's
+    // identity checks, so the envelope is parsed again from its bytes.
+    const landedHash = (envelope: xdr.TransactionEnvelope) =>
+      TransactionBuilder.fromXDR(envelope.toXDR("base64"), inner.networkPassphrase)
+        .hash()
+        .toString("hex");
 
     const sent = await attempt(rpc.sendTransaction(tx));
     if (sent?.status === "ERROR") {
@@ -254,10 +260,15 @@ export class StellarPlatform<N extends Network>
       // bound, txTOO_LATE after it, and txINSUFFICIENT_FEE when the queue is too full for its
       // fee or the resend is a fee bump too small to replace a queued tx. Checks made before
       // the sequence, such as a fee bump's fee source balance, can reject such a resend too, so
-      // on any other error the tx is called failed only when a lookup answers that it is not found.
+      // on any other error the tx is looked up once: a landed tx returns its hash, and the tx is
+      // called failed only when the lookup answers that it is not found.
       const mayLand = code === "txBadSeq" || code === "txTooLate" || code === "txInsufficientFee";
-      if (!mayLand && (await attempt(rpc.getTransaction(hash)))?.status === "NOT_FOUND")
-        throw new Error(`Failed to send Stellar tx ${hash}: ${sent.status}${detail}`);
+      if (!mayLand) {
+        const got = await attempt(rpc.getTransaction(hash));
+        if (got?.status === "SUCCESS") return landedHash(got.envelopeXdr);
+        if (got?.status === "NOT_FOUND")
+          throw new Error(`Failed to send Stellar tx ${hash}: ${sent.status}${detail}`);
+      }
       cause = new Error(`Send answered ${sent.status}${detail}`);
     }
 
@@ -273,12 +284,7 @@ export class StellarPlatform<N extends Network>
     let boundLedger: number | undefined;
     do {
       const got = await attempt(rpc.getTransaction(hash));
-      // The rpc client may use another copy of stellar-sdk, whose XDR enums fail this copy's
-      // identity checks, so the envelope is parsed again from its bytes.
-      if (got?.status === "SUCCESS")
-        return TransactionBuilder.fromXDR(got.envelopeXdr.toXDR("base64"), inner.networkPassphrase)
-          .hash()
-          .toString("hex");
+      if (got?.status === "SUCCESS") return landedHash(got.envelopeXdr);
       if (got?.status === "FAILED") throw new Error(`Stellar tx ${hash} failed: ${got.status}`);
       const closeTime = String(got?.latestLedgerCloseTime);
       if (got && maxTime && /^\d+$/.test(closeTime) && Number(closeTime) > maxTime)
