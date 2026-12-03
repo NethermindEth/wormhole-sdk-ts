@@ -25,7 +25,7 @@ const signerOn = (passphrase: string = Networks.TESTNET, opts?: StellarSignerOpt
 // A contract call from the signer's account, labelled Testnet, with the given overrides.
 const call = ({
   source = new Account(keypair.publicKey(), "1") as Account | MuxedAccount,
-  maxTime = 1_800_000_000,
+  maxTime = (Math.floor(Date.now() / 1000) + 30) as number | string,
   fee = "100",
   ops = [new Contract(CONTRACT).call("transfer")] as xdr.Operation[],
 } = {}) => {
@@ -169,6 +169,15 @@ describe("StellarSigner", () => {
   it("refuses a transaction with no upper time bound", async () => {
     await expect((await signerOn()).signAndSend([call({ maxTime: 0 })])).rejects.toThrow(
       "no upper time bound",
+    );
+  });
+
+  it.each([
+    ["six minutes away", Math.floor(Date.now() / 1000) + 6 * 60],
+    ["at u64 max", "18446744073709551615"],
+  ])("refuses a time bound %s", async (_, maxTime) => {
+    await expect((await signerOn()).signAndSend([call({ maxTime })])).rejects.toThrow(
+      "is more than five minutes away",
     );
   });
 

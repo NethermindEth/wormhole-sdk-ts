@@ -23,10 +23,11 @@ export type StellarSignerOptions = {
  * Creates a signer that signs with `secretKey` and submits through `rpc`.
  *
  * The signer refuses a transaction labelled for another network than `rpc` serves, whose
- * transaction or operation source is another account, with no upper time bound, with a fee above
- * `maxFee`, or that holds anything but one `invokeHostFunction` operation. Sign a
- * `restoreFootprint` or `extendFootprintTtl` transaction with stellar-sdk directly. It checks,
- * signs and sends its own copy of each transaction, so the caller's transaction stays unsigned.
+ * transaction or operation source is another account, with no upper time bound or one more than
+ * five minutes away, with a fee above `maxFee`, or that holds anything but one
+ * `invokeHostFunction` operation. Sign a `restoreFootprint` or `extendFootprintTtl` transaction
+ * with stellar-sdk directly. It checks, signs and sends its own copy of each transaction, so the
+ * caller's transaction stays unsigned.
  */
 export async function getStellarSigner(
   rpc: SorobanRpc.Server,
@@ -93,7 +94,12 @@ export class StellarSigner<N extends Network, C extends StellarChains>
       const opSource = transaction.operations[0]?.source;
       if (opSource && extractBaseAddress(opSource) !== this.address())
         refuse(`operation source ${opSource} is not ${this.address()}`);
-      if (!Number(transaction.timeBounds?.maxTime)) refuse("it has no upper time bound");
+      const maxTime = Number(transaction.timeBounds?.maxTime);
+      if (!maxTime) refuse("it has no upper time bound");
+      // A later bound keeps the signed transaction valid for longer than sendAndConfirm waits
+      // (MAX_BOUND_WAIT_MS in platform.ts).
+      if (maxTime * 1000 > Date.now() + 5 * 60_000)
+        refuse(`its time bound ${maxTime} is more than five minutes away`);
       const ops = transaction.operations.map((op) => op.type).join(", ");
       if (ops !== "invokeHostFunction") refuse(`operations ${ops} are not one invokeHostFunction`);
       if (BigInt(transaction.fee) > this._maxFee)
