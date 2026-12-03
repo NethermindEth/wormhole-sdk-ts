@@ -319,6 +319,14 @@ describe("StellarPlatform.simulateRead", () => {
     expect(rpc.simulateTransaction).not.toHaveBeenCalled();
   });
 
+  it("refuses a contract id that is not a C contract without showing it", async () => {
+    const seed = Keypair.random().secret();
+    const rpc = { getNetwork: async () => ({ passphrase: Networks.TESTNET }) };
+    await expect(
+      StellarPlatform.simulateRead(rpc as any, "Testnet", seed, "decimals"),
+    ).rejects.toThrow(new Error("Invalid contract id: expected a C contract StrKey"));
+  });
+
   it("throws when a successful simulation has no result", async () => {
     const rpc = {
       getNetwork: async () => ({ passphrase: Networks.TESTNET }),

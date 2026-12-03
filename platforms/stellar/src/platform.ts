@@ -286,6 +286,9 @@ export class StellarPlatform<N extends Network>
     method: string,
     ...args: xdr.ScVal[]
   ): Promise<unknown> {
+    // stellar-base's Contract error shows its input, which may be a secret seed.
+    if (!StrKey.isValidContract(contractId))
+      throw new Error("Invalid contract id: expected a C contract StrKey");
     // A simulation does not check the passphrase, so an RPC on another network would answer.
     const [served] = await StellarPlatform.chainFromRpc(rpc);
     if (served !== network)
