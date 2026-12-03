@@ -39,8 +39,9 @@ import { _platform } from "./types.js";
 // A throwaway source account for read-only simulations; it never signs or submits.
 const READ_ONLY_SOURCE = StrKey.encodeEd25519PublicKey(Buffer.alloc(32));
 
-// Each RPC client's answer to getNetwork. A client cannot change networks, so an answer holds for
-// the client's life; a rejected one is dropped so that the next call asks again.
+// Each RPC client's answer to getNetwork, kept for the client's life on the assumption that its
+// endpoint keeps serving one network. A rejected answer is dropped so that the next call asks
+// again.
 const rpcNetworks = new WeakMap<SorobanRpc.Server, Promise<SorobanRpc.Api.GetNetworkResponse>>();
 
 // How long sendAndConfirm polls after the send for a transaction with no time bound, and how much
