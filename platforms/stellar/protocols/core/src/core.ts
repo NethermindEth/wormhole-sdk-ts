@@ -198,13 +198,11 @@ export class StellarWormholeCore<N extends Network, C extends StellarChains>
     // they include events from calls that failed.
     const events = tx.resultMetaXdr.v4().operations()[0]?.events() ?? [];
 
-    // Keep only the events the guardian watcher signs, by the rules of
-    // `messageFromEvent`, `parseMessagePublished` and `parseMessageFromXDR` in
-    // `node/pkg/watchers/stellar/watcher.go` at NethermindEth/wormhole
-    // 946cef0d. The event is a contract event from the core with exactly the
-    // topics `wormhole` and `message_published`, both symbols. Its data is a
-    // map of exactly the five message fields, keyed by symbols, with a
-    // 32-byte emitter and a consistency level of at most 255.
+    // Keep only the events the guardian's Stellar watcher accepts. The event is
+    // a contract event from the core with exactly the topics `wormhole` and
+    // `message_published`, both symbols. Its data is a map of exactly the five
+    // message fields, keyed by symbols, with a 32-byte emitter and a
+    // consistency level of at most 255.
     const messages: PublishedMessage[] = [];
     for (const ev of events) {
       const id = ev.contractId();
