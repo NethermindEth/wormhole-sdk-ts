@@ -39,9 +39,49 @@ import { _platform } from "./types.js";
 // A throwaway source account for read-only simulations; it never signs or submits.
 const READ_ONLY_SOURCE = StrKey.encodeEd25519PublicKey(Buffer.alloc(32));
 
-// How long sendAndConfirm keeps polling after a transaction's time bound, or after the send when
-// that is later, so the RPC can ingest the first ledger that closes past the bound.
+// Each RPC client's answer to getNetwork, kept for the client's life on the assumption that its
+// endpoint keeps serving one network. A rejected answer is dropped so that the next call asks
+// again.
+const rpcNetworks = new WeakMap<SorobanRpc.Server, Promise<SorobanRpc.Api.GetNetworkResponse>>();
+
+// How long sendAndConfirm polls after the send for a transaction with no time bound, and how much
+// longer than MAX_BOUND_WAIT_MS for one with a bound, so the RPC can show a ledger that closes past
+// the bound.
 const OUTCOME_MARGIN_MS = 60_000;
+
+// How long after the send sendAndConfirm waits for a transaction's time bound to pass. The local
+// clock only times the wait, and ledger close times show the bound passing. A bound the network
+// passes later, such as one more than five minutes away or one set by a clock running ahead of the
+// network, ends in StellarTxOutcomeUnknownError.
+const MAX_BOUND_WAIT_MS = 5 * 60_000;
+
+// How long the platform waits for one RPC call before it counts as failed, so a stalled RPC cannot
+// hang a read, a send or the wait for its outcome. stellar-sdk's RPC client ignores its own
+// `timeout` option.
+const RPC_CALL_TIMEOUT_MS = 30_000;
+
+// Settles as `call` does, or rejects when `call` has not settled within RPC_CALL_TIMEOUT_MS.
+function withTimeout<T>(call: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stalled = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`No RPC answer in ${RPC_CALL_TIMEOUT_MS} ms`)),
+      RPC_CALL_TIMEOUT_MS,
+    );
+  });
+  return Promise.race([call, stalled]).finally(() => clearTimeout(timer));
+}
+
+// Asks `rpc` for its network, or returns its answer from rpcNetworks.
+function networkOf(rpc: SorobanRpc.Server): Promise<SorobanRpc.Api.GetNetworkResponse> {
+  let answer = rpcNetworks.get(rpc);
+  if (!answer) {
+    answer = withTimeout(rpc.getNetwork());
+    rpcNetworks.set(rpc, answer);
+    answer.catch(() => rpcNetworks.delete(rpc));
+  }
+  return answer;
+}
 
 /**
  * Thrown when a submitted transaction may have landed or may still land, so it is reported
@@ -76,7 +116,8 @@ export class StellarPlatform<N extends Network>
   getRpc<C extends StellarChains>(chain: C): SorobanRpc.Server {
     const config = this.config[chain];
     if (!config) throw new Error("No configuration available for chain: " + chain);
-    return new SorobanRpc.Server(config.rpc, { allowHttp: config.rpc.startsWith("http:") });
+    // Plain http is allowed only on Devnet, a local network; stellar-sdk refuses it elsewhere.
+    return new SorobanRpc.Server(config.rpc, { allowHttp: this.network === "Devnet" });
   }
 
   getChain<C extends StellarChains>(chain: C, rpc?: SorobanRpc.Server): StellarChain<N, C> {
@@ -115,7 +156,13 @@ export class StellarPlatform<N extends Network>
   ): Promise<number> {
     if (isNative(token)) return nativeDecimals.nativeDecimals(StellarPlatform._platform);
     const contractId = new StellarAddress(token).toString();
-    return Number(await StellarPlatform.simulateRead(rpc, network, contractId, "decimals"));
+    const decimals = await StellarPlatform.simulateRead(rpc, network, contractId, "decimals");
+    // SEP-41 returns a u32, and Wormhole carries decimals in one byte.
+    if (typeof decimals !== "number" || decimals < 0 || decimals > 255)
+      throw new Error(
+        `Expected decimals from 0 to 255 from ${contractId}, got: ${String(decimals)}`,
+      );
+    return decimals;
   }
 
   static async getBalance(
@@ -133,13 +180,15 @@ export class StellarPlatform<N extends Network>
       network,
       contractId,
       "balance",
-      new Address(walletAddr).toScVal(),
+      new Address(new StellarAddress(walletAddr).toString()).toScVal(),
     );
-    return balance as bigint;
+    if (typeof balance !== "bigint" || BigInt.asIntN(128, balance) !== balance)
+      throw new Error(`Expected an i128 balance from ${contractId}, got: ${String(balance)}`);
+    return balance;
   }
 
   static async getLatestBlock(rpc: SorobanRpc.Server): Promise<number> {
-    const { sequence } = await rpc.getLatestLedger();
+    const { sequence } = await withTimeout(rpc.getLatestLedger());
     return sequence;
   }
 
@@ -153,7 +202,7 @@ export class StellarPlatform<N extends Network>
     rpc: SorobanRpc.Server,
     stxns: SignedTx[],
   ): Promise<TxHash[]> {
-    const { passphrase } = await rpc.getNetwork();
+    const { passphrase } = await networkOf(rpc);
     const txhashes: TxHash[] = [];
     for (const stxn of stxns)
       txhashes.push(
@@ -173,7 +222,7 @@ export class StellarPlatform<N extends Network>
   // time bound has passed while the source account's sequence is still below the tx's. Any
   // other ending throws StellarTxOutcomeUnknownError, because the tx may have landed or may
   // still land. A tx with no upper time bound can always still land, so it never reaches the
-  // sequence rule.
+  // sequence rule, and nor does one whose bound passes after polling stops.
   static async sendAndConfirm(
     rpc: SorobanRpc.Server,
     tx: Transaction | FeeBumpTransaction,
@@ -185,7 +234,7 @@ export class StellarPlatform<N extends Network>
     // errors.
     let cause: unknown;
     const attempt = <T>(call: Promise<T>) =>
-      call.catch((e: unknown) => {
+      withTimeout(call).catch((e: unknown) => {
         cause ??= e;
         return undefined;
       });
@@ -211,12 +260,14 @@ export class StellarPlatform<N extends Network>
       // bound, txTOO_LATE after it, and txINSUFFICIENT_FEE when the queue is too full for its
       // fee or the resend is a fee bump too small to replace a queued tx. Checks made before
       // the sequence, such as a fee bump's fee source balance, can reject such a resend too, so
-      // any other error is looked up once before the tx is called failed.
+      // on any other error the tx is looked up once: a landed tx returns its hash, and the tx is
+      // called failed only when the lookup answers that it is not found.
       const mayLand = code === "txBadSeq" || code === "txTooLate" || code === "txInsufficientFee";
       if (!mayLand) {
         const got = await attempt(rpc.getTransaction(hash));
         if (got?.status === "SUCCESS") return landedHash(got.envelopeXdr);
-        throw new Error(`Failed to send Stellar tx ${hash}: ${sent.status}${detail}`);
+        if (got?.status === "NOT_FOUND")
+          throw new Error(`Failed to send Stellar tx ${hash}: ${sent.status}${detail}`);
       }
       cause = new Error(`Send answered ${sent.status}${detail}`);
     }
@@ -226,7 +277,8 @@ export class StellarPlatform<N extends Network>
         accountId: Keypair.fromPublicKey(extractBaseAddress(inner.source)).xdrPublicKey(),
       }),
     );
-    const limit = Math.max(maxTime * 1000, Date.now()) + OUTCOME_MARGIN_MS;
+    // performance.now() keeps counting forward when the system clock is set back.
+    const limit = performance.now() + (maxTime ? MAX_BOUND_WAIT_MS : 0) + OUTCOME_MARGIN_MS;
     // The first ledger seen closing past the time bound. Close times only grow, so no ledger
     // from this one on can include the tx.
     let boundLedger: number | undefined;
@@ -250,7 +302,7 @@ export class StellarPlatform<N extends Network>
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000));
-    } while (Date.now() < limit);
+    } while (performance.now() < limit);
     throw new StellarTxOutcomeUnknownError(hash, maxTime, { cause });
   }
 
@@ -259,7 +311,7 @@ export class StellarPlatform<N extends Network>
   }
 
   static async chainFromRpc(rpc: SorobanRpc.Server): Promise<[Network, StellarChains]> {
-    const { passphrase } = await rpc.getNetwork();
+    const { passphrase } = await networkOf(rpc);
     return StellarPlatform.chainFromChainId(passphrase);
   }
 
@@ -271,6 +323,13 @@ export class StellarPlatform<N extends Network>
     method: string,
     ...args: xdr.ScVal[]
   ): Promise<unknown> {
+    // stellar-base's Contract error shows its input, which may be a secret seed.
+    if (!StrKey.isValidContract(contractId))
+      throw new Error("Invalid contract id: expected a C contract StrKey");
+    // A simulation does not check the passphrase, so an RPC on another network would answer.
+    const [served] = await StellarPlatform.chainFromRpc(rpc);
+    if (served !== network)
+      throw new Error(`Read of ${method} is for ${network}, but the RPC serves ${served}`);
     const tx = new TransactionBuilder(new Account(READ_ONLY_SOURCE, "0"), {
       fee: BASE_FEE,
       networkPassphrase: stellarNetworkPassphrase(network),
@@ -278,9 +337,10 @@ export class StellarPlatform<N extends Network>
       .addOperation(new Contract(contractId).call(method, ...args))
       .setTimeout(30)
       .build();
-    const sim = await rpc.simulateTransaction(tx);
+    const sim = await withTimeout(rpc.simulateTransaction(tx));
     if (SorobanRpc.Api.isSimulationError(sim))
       throw new Error(`Simulation failed for ${method}: ${sim.error}`);
-    return scValToNative(sim.result!.retval);
+    if (!sim.result) throw new Error(`Simulation of ${method} returned no result`);
+    return scValToNative(sim.result.retval);
   }
 }

@@ -103,7 +103,7 @@ export function toNative<C extends Chain>(
 
     return nativeAddress;
   } catch (e: any) {
-    const err = `Error parsing address as a native ${chain} address: ${e.message}`;
+    const err = new Error(`Error parsing address as a native ${chain} address: ${e.message}`);
 
     if (UniversalAddress.instanceof(ua)) {
       throw err;
@@ -111,8 +111,16 @@ export function toNative<C extends Chain>(
       // If we were given a string or Uint8Array value, which is ambiguously either a
       // NativeAddress or UniversalAddress, and it failed to parse directly
       // as a NativeAddress, we try one more time to parse it as a UniversalAddress
-      // first and then convert that to a NativeAddress.
-      return (new UniversalAddress(ua)).toNative(chain);
+      // first and then convert that to a NativeAddress. If it is not one either, the
+      // native error stands: the platform decides how much of the input its error shows,
+      // and the UniversalAddress constructor's error shows all of it.
+      let universal: UniversalAddress;
+      try {
+        universal = new UniversalAddress(ua);
+      } catch {
+        throw err;
+      }
+      return universal.toNative(chain);
     }
   }
 }
