@@ -146,7 +146,7 @@ export class StellarPlatform<N extends Network>
       "balance",
       new Address(new StellarAddress(walletAddr).toString()).toScVal(),
     );
-    if (typeof balance !== "bigint")
+    if (typeof balance !== "bigint" || BigInt.asIntN(128, balance) !== balance)
       throw new Error(`Expected an i128 balance from ${contractId}, got: ${String(balance)}`);
     return balance;
   }

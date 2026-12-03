@@ -343,12 +343,15 @@ describe("StellarPlatform token reads", () => {
     jest.spyOn(StellarPlatform, "simulateRead").mockResolvedValue(value);
   afterEach(() => jest.restoreAllMocks());
 
-  it.each([5, null])("getBalance refuses a balance of %p", async (value) => {
-    reads(value);
-    await expect(
-      StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
-    ).rejects.toThrow(`Expected an i128 balance from ${CONTRACT}`);
-  });
+  it.each([5, null, 2n ** 127n, -(2n ** 127n) - 1n])(
+    "getBalance refuses a balance of %p",
+    async (value) => {
+      reads(value);
+      await expect(
+        StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
+      ).rejects.toThrow(`Expected an i128 balance from ${CONTRACT}`);
+    },
+  );
 
   it("getBalance refuses a secret seed as the wallet before any read", async () => {
     const read = reads(5n);
@@ -365,12 +368,15 @@ describe("StellarPlatform token reads", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("getBalance returns an i128 balance", async () => {
-    reads(5n);
-    expect(
-      await StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
-    ).toBe(5n);
-  });
+  it.each([5n, 2n ** 127n - 1n, -(2n ** 127n)])(
+    "getBalance returns an i128 balance of %p",
+    async (value) => {
+      reads(value);
+      expect(
+        await StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
+      ).toBe(value);
+    },
+  );
 
   it.each([256, -1, "7"])("getDecimals refuses decimals of %p", async (value) => {
     reads(value);
