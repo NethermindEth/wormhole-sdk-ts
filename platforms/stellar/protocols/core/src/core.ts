@@ -192,15 +192,11 @@ export class StellarWormholeCore<N extends Network, C extends StellarChains>
     if (tx.status !== "SUCCESS")
       throw new Error(`Stellar tx ${txid} did not succeed: ${tx.status}`);
 
-    // A Soroban transaction has one operation. Meta v4 holds its contract
-    // events on that operation, and meta v3 holds them in `sorobanMeta`.
-    // Diagnostic events are never read: they are not part of the transaction
-    // result, and they include events from calls that failed.
-    const meta = tx.resultMetaXdr;
-    const events =
-      meta.switch() === 4
-        ? meta.v4().operations()[0]?.events() ?? []
-        : meta.v3().sorobanMeta()?.events() ?? [];
+    // A Soroban transaction has one operation, and its result meta (v4 since
+    // protocol 23) holds the contract events on that operation. Diagnostic
+    // events are never read: they are not part of the transaction result, and
+    // they include events from calls that failed.
+    const events = tx.resultMetaXdr.v4().operations()[0]?.events() ?? [];
 
     // Keep only the events the guardian watcher signs, by the rules of
     // `messageFromEvent`, `parseMessagePublished` and `parseMessageFromXDR` in

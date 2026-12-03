@@ -44,8 +44,8 @@ const publishedEvent = ({
     body: new xdr.ContractEventBody(0, new xdr.ContractEventV0({ topics, data })),
   });
 
-// The result meta of a Soroban transaction since protocol 23 (v4), and before it
-// (v3), decoded from XDR the way the RPC client decodes it.
+// The result meta of a Soroban transaction (v4 since protocol 23), decoded from
+// XDR the way the RPC client decodes it.
 const decoded = (meta: xdr.TransactionMeta) => xdr.TransactionMeta.fromXDR(meta.toXDR());
 const metaV4 = (events: xdr.ContractEvent[], diagnosticEvents: xdr.DiagnosticEvent[] = []) =>
   decoded(
@@ -61,24 +61,6 @@ const metaV4 = (events: xdr.ContractEvent[], diagnosticEvents: xdr.DiagnosticEve
         sorobanMeta: null,
         events: [],
         diagnosticEvents,
-      }),
-    ),
-  );
-const metaV3 = (events: xdr.ContractEvent[]) =>
-  decoded(
-    new xdr.TransactionMeta(
-      3,
-      new xdr.TransactionMetaV3({
-        ext: new xdr.ExtensionPoint(0),
-        txChangesBefore: [],
-        operations: [new xdr.OperationMeta({ changes: [] })],
-        txChangesAfter: [],
-        sorobanMeta: new xdr.SorobanTransactionMeta({
-          ext: new xdr.SorobanTransactionMetaExt(0),
-          events,
-          returnValue: xdr.ScVal.scvVoid(),
-          diagnosticEvents: [],
-        }),
       }),
     ),
   );
@@ -134,11 +116,6 @@ describe("StellarWormholeCore.parse", () => {
     const [id] = await coreWith({ events: [publishedEvent()] }).parseTransaction(TXID);
     expect(id!.chain).toBe("Stellar");
     expect(id!.sequence).toBe(0n);
-  });
-
-  it("reads the events from v3 meta", async () => {
-    const core = coreWith({ tx: { resultMetaXdr: metaV3([publishedEvent()]) } });
-    expect(await core.parseTransaction(TXID)).toHaveLength(1);
   });
 
   it("reads a fee bump transaction", async () => {
