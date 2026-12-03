@@ -225,9 +225,9 @@ export class StellarPlatform<N extends Network>
       // bound, txTOO_LATE after it, and txINSUFFICIENT_FEE when the queue is too full for its
       // fee or the resend is a fee bump too small to replace a queued tx. Checks made before
       // the sequence, such as a fee bump's fee source balance, can reject such a resend too, so
-      // any other error is looked up once before the tx is called failed.
+      // on any other error the tx is called failed only when a lookup answers that it is not found.
       const mayLand = code === "txBadSeq" || code === "txTooLate" || code === "txInsufficientFee";
-      if (!mayLand && (await attempt(rpc.getTransaction(hash)))?.status !== "SUCCESS")
+      if (!mayLand && (await attempt(rpc.getTransaction(hash)))?.status === "NOT_FOUND")
         throw new Error(`Failed to send Stellar tx ${hash}: ${sent.status}${detail}`);
       cause = new Error(`Send answered ${sent.status}${detail}`);
     }

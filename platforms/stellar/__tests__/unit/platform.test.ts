@@ -118,6 +118,14 @@ describe("StellarPlatform.sendAndConfirm", () => {
     },
   );
 
+  it("polls when the lookup after a send error does not answer", async () => {
+    const rpc = rpcWith({
+      send: { status: "ERROR", errorResult: errorResult(xdr.TransactionResultResult.txBadAuth()) },
+      polls: [new Error("socket hang up"), landed(tx)],
+    });
+    expect(await outcome(rpc)).toBe(HASH);
+  });
+
   it.each([
     ["DUPLICATE", { status: "DUPLICATE" }, tx],
     [
