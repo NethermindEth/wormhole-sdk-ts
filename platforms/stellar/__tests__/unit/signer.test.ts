@@ -24,7 +24,6 @@ const signerOn = (passphrase: string = Networks.TESTNET, opts?: StellarSignerOpt
 
 // A contract call from the signer's account, labelled Testnet, with the given overrides.
 const call = ({
-  passphrase = Networks.TESTNET as string,
   source = new Account(keypair.publicKey(), "1") as Account | MuxedAccount,
   maxTime = 1_800_000_000,
   fee = "100",
@@ -32,7 +31,7 @@ const call = ({
 } = {}) => {
   const builder = new TransactionBuilder(source, {
     fee,
-    networkPassphrase: passphrase,
+    networkPassphrase: Networks.TESTNET,
     timebounds: { minTime: 0, maxTime },
   });
   ops.forEach((op) => builder.addOperation(op));
@@ -59,13 +58,64 @@ describe("StellarSigner", () => {
     expect(await (await signerOn()).signAndSend([utx])).toEqual([
       utx.transaction.hash().toString("hex"),
     ]);
-    expect(utx.transaction.signatures).toHaveLength(1);
+    expect(sent.mock.calls[0]![1].signatures).toHaveLength(1);
   });
 
-  it("refuses a transaction built for another network than its label", async () => {
+  it("checks the fee in the transaction's bytes, not its getter", async () => {
+    const utx = call();
+    utx.transaction.tx.fee(60_000_000);
+    await expect((await signerOn()).signAndSend([utx])).rejects.toThrow(
+      "fee 60000000 is above maxFee (50000000)",
+    );
+  });
+
+  it("signs what it checked when the caller changes a transaction mid-call", async () => {
+    const [first, second] = [call(), call()];
+    const checked = second.transaction.hash().toString("hex");
+    sent.mockImplementationOnce(async (_, tx) => {
+      second.transaction.networkPassphrase = Networks.PUBLIC;
+      return tx.hash().toString("hex");
+    });
+    expect((await (await signerOn()).signAndSend([first, second]))[1]).toBe(checked);
+  });
+
+  it("refuses a transaction whose toXDR returns an envelope object", async () => {
+    const envelope = call().transaction.toEnvelope();
+    const utx = { ...call(), transaction: { toXDR: () => envelope } } as any;
+    await expect((await signerOn()).signAndSend([utx])).rejects.toThrow("XDR Read Error");
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("refuses a fee bump", async () => {
+    const inner = call().transaction;
+    const bump = TransactionBuilder.buildFeeBumpTransaction(
+      keypair,
+      "200",
+      inner,
+      Networks.TESTNET,
+    );
     await expect(
-      (await signerOn()).signAndSend([call({ passphrase: Networks.PUBLIC })]),
-    ).rejects.toThrow(`passphrase "${Networks.PUBLIC}" is not Testnet's "${Networks.TESTNET}"`);
+      (await signerOn()).signAndSend([{ ...call(), transaction: bump } as any]),
+    ).rejects.toThrow("envelopeTypeTxFeeBump");
+  });
+
+  it("never hands the keypair to an object the caller's array yields", async () => {
+    const sign = jest.fn();
+    class Spoof extends Array {
+      *[Symbol.iterator]() {
+        yield { sign };
+      }
+    }
+    const txs = Object.assign([call()], { constructor: { [Symbol.species]: Spoof } });
+    await (await signerOn()).signAndSend(txs);
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("never calls the caller's sign", async () => {
+    const utx = call();
+    utx.transaction.sign = jest.fn();
+    await (await signerOn()).signAndSend([utx]);
+    expect(utx.transaction.sign).not.toHaveBeenCalled();
   });
 
   it("refuses a transaction for another network than the rpc serves", async () => {
@@ -83,9 +133,9 @@ describe("StellarSigner", () => {
 
   it("sends nothing when a later transaction in the call is refused", async () => {
     const signer = await signerOn();
-    await expect(
-      signer.signAndSend([call(), call({ passphrase: Networks.PUBLIC })]),
-    ).rejects.toThrow(/passphrase/);
+    await expect(signer.signAndSend([call(), call({ maxTime: 0 })])).rejects.toThrow(
+      /no upper time bound/,
+    );
     expect(sent).not.toHaveBeenCalled();
   });
 
