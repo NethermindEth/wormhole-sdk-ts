@@ -17,7 +17,7 @@ const CONTRACT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const BOUND = 1_800_000_000; // the transaction's maxTime, in Unix seconds
 
 // A tx with sequence 42 from SOURCE, valid until maxTime (0 means no upper bound).
-const build = (maxTime: number) =>
+const build = (maxTime: number | string) =>
   new TransactionBuilder(new Account(SOURCE, "41"), {
     fee: "100",
     networkPassphrase: Networks.TESTNET,
@@ -206,6 +206,17 @@ describe("StellarPlatform.sendAndConfirm", () => {
     });
   });
 
+  it("waits for the rpc to show the bound passing when the local clock runs ahead", async () => {
+    jest.setSystemTime((BOUND + 120) * 1000);
+    const rpc = rpcWith({
+      polls: [...Array(90).fill(notFound(BOUND - 30, 100)), notFound(BOUND + 1, 101)],
+      accounts: [accountAt(101, "41")],
+    });
+    expect(await outcome(rpc)).toEqual(
+      new Error(`Stellar tx ${HASH} failed: expired at time bound ${BOUND}`),
+    );
+  });
+
   it.each([
     ["the tx's sequence is consumed", accountAt(101, "42")],
     ["the source account is gone", { latestLedger: 101, entries: [] }],
@@ -229,7 +240,7 @@ describe("StellarPlatform.sendAndConfirm", () => {
   ])("reports an unknown outcome at the limit when the rpc's close time is %s", async (_, poll) => {
     const error = await outcome(rpcWith({ polls: [poll], accounts: [accountAt(100, "41")] }));
     expect(error).toBeInstanceOf(StellarTxOutcomeUnknownError);
-    expect(Date.now()).toBeGreaterThanOrEqual((BOUND + 60) * 1000);
+    expect(Date.now()).toBe((BOUND - 30 + 5 * 60 + 60) * 1000);
   });
 
   it("keeps the first rpc error as the cause of an unknown outcome", async () => {
@@ -286,6 +297,13 @@ describe("StellarPlatform.sendAndConfirm", () => {
       maxTime: 0,
     });
     expect(Date.now()).toBeGreaterThanOrEqual((BOUND - 30 + 60) * 1000);
+  });
+
+  it("stops waiting five minutes after the send for a later time bound", async () => {
+    const far = build("18446744073709551615");
+    const rpc = rpcWith({ polls: [notFound(BOUND + 100, 200)] });
+    expect(await outcome(rpc, far)).toMatchObject({ name: "StellarTxOutcomeUnknownError" });
+    expect(Date.now()).toBe((BOUND - 30 + 5 * 60 + 60) * 1000);
   });
 });
 

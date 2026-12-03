@@ -43,9 +43,16 @@ const READ_ONLY_SOURCE = StrKey.encodeEd25519PublicKey(Buffer.alloc(32));
 // the client's life; a rejected one is dropped so that the next call asks again.
 const rpcNetworks = new WeakMap<SorobanRpc.Server, Promise<SorobanRpc.Api.GetNetworkResponse>>();
 
-// How long sendAndConfirm keeps polling after a transaction's time bound, or after the send when
-// that is later, so the RPC can ingest the first ledger that closes past the bound.
+// How long sendAndConfirm polls after the send for a transaction with no time bound, and how much
+// longer than MAX_BOUND_WAIT_MS for one with a bound, so the RPC can show a ledger that closes past
+// the bound.
 const OUTCOME_MARGIN_MS = 60_000;
+
+// How long after the send sendAndConfirm waits for a transaction's time bound to pass. The local
+// clock only times the wait, and ledger close times show the bound passing. A bound the network
+// passes later, such as one more than five minutes away or one set by a clock running ahead of the
+// network, ends in StellarTxOutcomeUnknownError.
+const MAX_BOUND_WAIT_MS = 5 * 60_000;
 
 /**
  * Thrown when a submitted transaction may have landed or may still land, so it is reported
@@ -186,7 +193,7 @@ export class StellarPlatform<N extends Network>
   // time bound has passed while the source account's sequence is still below the tx's. Any
   // other ending throws StellarTxOutcomeUnknownError, because the tx may have landed or may
   // still land. A tx with no upper time bound can always still land, so it never reaches the
-  // sequence rule.
+  // sequence rule, and nor does one whose bound passes after polling stops.
   static async sendAndConfirm(
     rpc: SorobanRpc.Server,
     tx: Transaction | FeeBumpTransaction,
@@ -230,7 +237,8 @@ export class StellarPlatform<N extends Network>
         accountId: Keypair.fromPublicKey(extractBaseAddress(inner.source)).xdrPublicKey(),
       }),
     );
-    const limit = Math.max(maxTime * 1000, Date.now()) + OUTCOME_MARGIN_MS;
+    // performance.now() keeps counting forward when the system clock is set back.
+    const limit = performance.now() + (maxTime ? MAX_BOUND_WAIT_MS : 0) + OUTCOME_MARGIN_MS;
     // The first ledger seen closing past the time bound. Close times only grow, so no ledger
     // from this one on can include the tx.
     let boundLedger: number | undefined;
@@ -259,7 +267,7 @@ export class StellarPlatform<N extends Network>
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 1_000));
-    } while (Date.now() < limit);
+    } while (performance.now() < limit);
     throw new StellarTxOutcomeUnknownError(hash, maxTime, { cause });
   }
 
