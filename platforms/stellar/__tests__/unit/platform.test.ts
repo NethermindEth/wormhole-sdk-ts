@@ -151,8 +151,10 @@ describe("StellarPlatform.sendAndConfirm", () => {
       feeBump,
     ],
     ["a thrown send", new Error("socket hang up"), tx],
-  ])("polls after %s and reports success", async (_, send, t) => {
-    expect(await outcome(rpcWith({ send, polls: [landed(t)] }), t)).toBe(t.hash().toString("hex"));
+  ])("looks up after %s and reports success", async (_, send, t) => {
+    const rpc = rpcWith({ send, polls: [landed(t)] });
+    expect(await outcome(rpc, t)).toBe(t.hash().toString("hex"));
+    expect(rpc.getTransaction).toHaveBeenCalledTimes(1);
   });
 
   it("polls through TRY_AGAIN_LATER and NOT_FOUND until success", async () => {
