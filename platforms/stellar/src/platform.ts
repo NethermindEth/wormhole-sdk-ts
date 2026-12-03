@@ -71,6 +71,17 @@ function withTimeout<T>(call: Promise<T>): Promise<T> {
   return Promise.race([call, stalled]).finally(() => clearTimeout(timer));
 }
 
+// Asks `rpc` for its network, or returns its answer from rpcNetworks.
+function networkOf(rpc: SorobanRpc.Server): Promise<SorobanRpc.Api.GetNetworkResponse> {
+  let answer = rpcNetworks.get(rpc);
+  if (!answer) {
+    answer = withTimeout(rpc.getNetwork());
+    rpcNetworks.set(rpc, answer);
+    answer.catch(() => rpcNetworks.delete(rpc));
+  }
+  return answer;
+}
+
 /**
  * Thrown when a submitted transaction may have landed or may still land, so it is reported
  * neither as succeeded nor as failed.
@@ -190,7 +201,7 @@ export class StellarPlatform<N extends Network>
     rpc: SorobanRpc.Server,
     stxns: SignedTx[],
   ): Promise<TxHash[]> {
-    const { passphrase } = await withTimeout(rpc.getNetwork());
+    const { passphrase } = await networkOf(rpc);
     const txhashes: TxHash[] = [];
     for (const stxn of stxns)
       txhashes.push(
@@ -293,13 +304,7 @@ export class StellarPlatform<N extends Network>
   }
 
   static async chainFromRpc(rpc: SorobanRpc.Server): Promise<[Network, StellarChains]> {
-    let answer = rpcNetworks.get(rpc);
-    if (!answer) {
-      answer = withTimeout(rpc.getNetwork());
-      rpcNetworks.set(rpc, answer);
-      answer.catch(() => rpcNetworks.delete(rpc));
-    }
-    const { passphrase } = await answer;
+    const { passphrase } = await networkOf(rpc);
     return StellarPlatform.chainFromChainId(passphrase);
   }
 
