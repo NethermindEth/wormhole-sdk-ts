@@ -1,4 +1,4 @@
-import { UniversalAddress } from "@wormhole-foundation/sdk-connect";
+import { UniversalAddress, toNative } from "@wormhole-foundation/sdk-connect";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { StellarAddress } from "../../src/address.js";
 
@@ -66,6 +66,12 @@ describe("StellarAddress", () => {
     ["text that is not an address", "not-an-address"],
   ])("rejects %s without showing it", (_, input) => {
     expect(errorFor(input)).toBe(INVALID);
+  });
+
+  it("keeps a secret seed out of the error toNative throws", () => {
+    expect(() => toNative("Stellar", SEED)).toThrow(
+      new Error(`Error parsing address as a native Stellar address: ${INVALID}`),
+    );
   });
 
   it("treats the raw 32-byte core emitter as a separate, invertible identity", () => {
