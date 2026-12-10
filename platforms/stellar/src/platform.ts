@@ -55,9 +55,10 @@ const OUTCOME_MARGIN_MS = 60_000;
 // network, ends in StellarTxOutcomeUnknownError.
 const MAX_BOUND_WAIT_MS = 5 * 60_000;
 
-// How long the platform waits for one RPC call before it counts as failed, so a stalled RPC cannot
-// hang a read, a send or the wait for its outcome. stellar-sdk's RPC client ignores its own
-// `timeout` option.
+// How long one RPC request may take. A client from getRpc cancels a request after this, however
+// slowly its answer arrives, which bounds every call made on it, including calls from protocol
+// bindings. withTimeout bounds the platform's own calls on a client an app built itself, whose
+// requests the platform cannot cancel. stellar-sdk's RPC client ignores its own `timeout` option.
 const RPC_CALL_TIMEOUT_MS = 30_000;
 
 // Settles as `call` does, or rejects when `call` has not settled within RPC_CALL_TIMEOUT_MS.
@@ -113,11 +114,27 @@ export class StellarPlatform<N extends Network>
     super(network, config ?? networkPlatformConfigs(network, StellarPlatform._platform));
   }
 
+  /**
+   * Creates an RPC client for `chain` that cancels any request after 30 seconds.
+   *
+   * A call made directly on the client rejects with axios's `ERR_CANCELED` error when it is
+   * cancelled; the platform's own calls reject first with `No RPC answer in 30000 ms`. An app that
+   * builds its own `rpc.Server` gets the same bound from a request interceptor on its `httpClient`
+   * that sets an `AbortSignal.timeout`. stellar-sdk's `no-axios` build sets its own signal on each
+   * request, so the interceptor has no effect there.
+   */
   getRpc<C extends StellarChains>(chain: C): SorobanRpc.Server {
     const config = this.config[chain];
     if (!config) throw new Error("No configuration available for chain: " + chain);
     // Plain http is allowed only on Devnet, a local network; stellar-sdk refuses it elsewhere.
-    return new SorobanRpc.Server(config.rpc, { allowHttp: this.network === "Devnet" });
+    const rpc = new SorobanRpc.Server(config.rpc, { allowHttp: this.network === "Devnet" });
+    // axios's own `timeout` stops counting once the response headers arrive, so a slow body could
+    // still hold the call; a signal is a deadline for the whole request.
+    rpc.httpClient.interceptors.request.use((request) => ({
+      signal: AbortSignal.timeout(RPC_CALL_TIMEOUT_MS),
+      ...request,
+    }));
+    return rpc;
   }
 
   getChain<C extends StellarChains>(chain: C, rpc?: SorobanRpc.Server): StellarChain<N, C> {

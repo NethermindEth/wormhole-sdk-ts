@@ -444,6 +444,8 @@ describe("StellarPlatform token reads", () => {
 });
 
 describe("StellarPlatform.getRpc", () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it("refuses a plain http rpc on Mainnet", () => {
     const { Stellar } = networkPlatformConfigs("Mainnet", "Stellar");
     const platform = new StellarPlatform("Mainnet", {
@@ -454,5 +456,25 @@ describe("StellarPlatform.getRpc", () => {
 
   it("allows the default plain http rpc on Devnet", () => {
     expect(new StellarPlatform("Devnet").getRpc("Stellar")).toBeInstanceOf(SorobanRpc.Server);
+  });
+
+  // stellar-sdk's RPC client never cancels a request on its own.
+  it("gives every request a 30-second deadline", async () => {
+    const timeout = jest.spyOn(AbortSignal, "timeout");
+    const rpc = new StellarPlatform("Devnet").getRpc("Stellar");
+    let signal: unknown;
+    rpc.httpClient.defaults.adapter = async (config) => {
+      signal = (config as { signal?: AbortSignal }).signal;
+      return {
+        data: { jsonrpc: "2.0", id: 1, result: { status: "healthy" } },
+        headers: {},
+        config,
+        status: 200,
+        statusText: "OK",
+      };
+    };
+    await rpc.getHealth();
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    expect(signal).toBe(timeout.mock.results[0]!.value);
   });
 });
