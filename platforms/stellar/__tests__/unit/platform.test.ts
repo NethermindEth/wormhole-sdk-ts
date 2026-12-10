@@ -184,7 +184,7 @@ describe("StellarPlatform.sendAndConfirm", () => {
   });
 
   it("reports failure when the tx fails on chain", async () => {
-    expect(await outcome(rpcWith({ polls: [{ status: "FAILED" }] }))).toEqual(
+    expect(await outcome(rpcWith({ polls: [{ ...landed(tx), status: "FAILED" }] }))).toEqual(
       new Error(`Stellar tx ${HASH} failed: FAILED`),
     );
   });
@@ -290,6 +290,21 @@ describe("StellarPlatform.sendAndConfirm", () => {
     expect(await outcome(rpc, feeBump)).toBe(replacement.hash().toString("hex"));
     expect(rpc.getTransaction.mock.calls).toEqual([[HASH]]);
   });
+
+  it.each(["SUCCESS", "FAILED"])(
+    "does not report another tx that the RPC answers the lookup with as %s",
+    async (status) => {
+      const other = build(BOUND + 1);
+      const rpc = rpcWith({ polls: [{ ...landed(other), status }] });
+      expect(await outcome(rpc)).toMatchObject({
+        name: "StellarTxOutcomeUnknownError",
+        hash: HASH,
+        cause: new Error(
+          `The RPC answered Stellar tx ${HASH} with tx ${other.hash().toString("hex")}`,
+        ),
+      });
+    },
+  );
 
   it("returns the hash of an envelope parsed by another copy of stellar-sdk", async () => {
     // Each copy has its own XDR classes and enum objects. A fee bump meets both envelope type

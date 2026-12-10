@@ -89,7 +89,8 @@ function networkOf(rpc: SorobanRpc.Server): Promise<SorobanRpc.Api.GetNetworkRes
  * neither as succeeded nor as failed.
  *
  * Look the transaction up by its hash before building a replacement, or the replacement may pay
- * twice. `cause` holds the send's error answer or the first RPC error, if there was one.
+ * twice. `cause` holds the send's error answer, the first RPC error, or the RPC's answer with
+ * another tx, if there was one.
  */
 export class StellarTxOutcomeUnknownError extends Error {
   constructor(
@@ -256,11 +257,18 @@ export class StellarPlatform<N extends Network>
         return undefined;
       });
     // The rpc client may use another copy of stellar-sdk, whose XDR enums fail this copy's
-    // identity checks, so the envelope is parsed again from its bytes.
-    const landedHash = (envelope: xdr.TransactionEnvelope) =>
-      TransactionBuilder.fromXDR(envelope.toXDR("base64"), inner.networkPassphrase)
-        .hash()
-        .toString("hex");
+    // identity checks, so the envelope is parsed again from its bytes. An envelope of another tx
+    // means the RPC answered the wrong lookup, so it says nothing about this tx, landed or failed.
+    const landedHash = (envelope: xdr.TransactionEnvelope) => {
+      const landed = TransactionBuilder.fromXDR(envelope.toXDR("base64"), inner.networkPassphrase);
+      const answered = landed.hash().toString("hex");
+      const landedInner = "innerTransaction" in landed ? landed.innerTransaction : landed;
+      if (landedInner.hash().toString("hex") !== hash)
+        throw new StellarTxOutcomeUnknownError(hash, maxTime, {
+          cause: new Error(`The RPC answered Stellar tx ${hash} with tx ${answered}`),
+        });
+      return answered;
+    };
 
     const sent = await attempt(rpc.sendTransaction(tx));
     if (sent?.status === "ERROR") {
@@ -302,7 +310,10 @@ export class StellarPlatform<N extends Network>
     do {
       const got = await attempt(rpc.getTransaction(hash));
       if (got?.status === "SUCCESS") return landedHash(got.envelopeXdr);
-      if (got?.status === "FAILED") throw new Error(`Stellar tx ${hash} failed: ${got.status}`);
+      if (got?.status === "FAILED") {
+        landedHash(got.envelopeXdr);
+        throw new Error(`Stellar tx ${hash} failed: ${got.status}`);
+      }
       const closeTime = String(got?.latestLedgerCloseTime);
       if (got && maxTime && /^\d+$/.test(closeTime) && Number(closeTime) > maxTime)
         boundLedger ??= got.latestLedger;

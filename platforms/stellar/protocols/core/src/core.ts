@@ -1,5 +1,13 @@
 import type { rpc as SorobanRpc } from "@stellar/stellar-sdk";
-import { Address, StrKey, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import {
+  Address,
+  FeeBumpTransaction,
+  StrKey,
+  TransactionBuilder,
+  nativeToScVal,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import type {
   AccountAddress,
   ChainsConfig,
@@ -11,7 +19,7 @@ import type {
   WormholeMessageId,
 } from "@wormhole-foundation/sdk-connect";
 import { UniversalAddress, createVAA, encoding, serialize } from "@wormhole-foundation/sdk-connect";
-import { StellarPlatform } from "@wormhole-foundation/sdk-stellar";
+import { StellarPlatform, stellarNetworkPassphrase } from "@wormhole-foundation/sdk-stellar";
 import type {
   StellarChains,
   StellarPlatformType,
@@ -164,7 +172,14 @@ export class StellarWormholeCore<N extends Network, C extends StellarChains>
     await this.read("verify_vaa", nativeToScVal(Buffer.from(serialize(vaa)), { type: "bytes" }));
   }
 
-  /** The message ids (chain/emitter/sequence) published by a transaction. */
+  /**
+   * The message ids (chain/emitter/sequence) published by a transaction.
+   *
+   * Checks that the RPC serves this core's network and that the transaction it
+   * returns hashes to `txid`, or, for a fee bump, that its inner transaction
+   * does. The hash does not cover the result meta that holds the events, so
+   * the messages are only as good as the RPC.
+   */
   async parseTransaction(txid: TxHash): Promise<WormholeMessageId[]> {
     return (await this.parseEvents(txid)).map((m) => ({
       chain: this.chain,
@@ -173,7 +188,10 @@ export class StellarWormholeCore<N extends Network, C extends StellarChains>
     }));
   }
 
-  /** The messages published by a transaction, as unsigned (reobserved) VAAs. */
+  /**
+   * The messages published by a transaction, as unsigned (reobserved) VAAs,
+   * after the checks that {@link parseTransaction} makes.
+   */
   async parseMessages(txid: TxHash): Promise<VAA<"Uint8Array">[]> {
     return (await this.parseEvents(txid)).map((m) =>
       createVAA("Uint8Array", {
@@ -205,6 +223,19 @@ export class StellarWormholeCore<N extends Network, C extends StellarChains>
       );
     if (tx.status !== "SUCCESS")
       throw new Error(`Stellar tx ${txid} did not succeed: ${tx.status}`);
+
+    // The provider may use another copy of stellar-sdk, whose XDR classes
+    // fail this copy's checks, so the envelope is parsed again from bytes.
+    const envelope = TransactionBuilder.fromXDR(
+      tx.envelopeXdr.toXDR("base64"),
+      stellarNetworkPassphrase(this.network),
+    );
+    const inner = envelope instanceof FeeBumpTransaction ? envelope.innerTransaction : envelope;
+    // The RPC also finds a fee bump by its inner hash, which is the one the
+    // platform tracks it by.
+    const hash = envelope.hash().toString("hex");
+    if (![hash, inner.hash().toString("hex")].includes(txid.toLowerCase()))
+      throw new Error(`The RPC answered Stellar tx ${txid} with tx ${hash}`);
 
     // A Soroban transaction has one operation, and its result meta (v4 since
     // protocol 23) holds the contract events on that operation. Diagnostic
