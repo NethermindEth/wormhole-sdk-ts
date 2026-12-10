@@ -1,3 +1,4 @@
+import { jest } from "@jest/globals";
 import { Networks, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { UniversalAddress, createVAA } from "@wormhole-foundation/sdk-connect";
 import { StellarAddress } from "@wormhole-foundation/sdk-stellar";
@@ -205,6 +206,16 @@ describe("StellarWormholeCore.parse", () => {
     await expect(core.parseMessages(TXID)).rejects.toThrow(
       /not found yet, or older than this RPC's oldest ledger 50$/,
     );
+  });
+
+  it("rejects an RPC that serves another network before asking it for the tx", async () => {
+    const provider = providerWith({ events: [publishedEvent()] });
+    const getTransaction = jest.spyOn(provider, "getTransaction");
+    const core = new StellarWormholeCore("Mainnet", "Stellar", provider, { coreBridge: CORE });
+    await expect(core.parseTransaction(TXID)).rejects.toThrow(
+      `Stellar tx ${TXID} is for Mainnet, but the RPC serves Testnet`,
+    );
+    expect(getTransaction).not.toHaveBeenCalled();
   });
 
   it("throws rather than reporting no messages when the tx failed", async () => {

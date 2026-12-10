@@ -192,6 +192,12 @@ export class StellarWormholeCore<N extends Network, C extends StellarChains>
 
   // Decode the core's `message_published` events from a transaction's result meta.
   private async parseEvents(txid: TxHash): Promise<PublishedMessage[]> {
+    // A transaction hash covers the network, so an RPC of another network
+    // would answer a misleading NOT_FOUND.
+    const [served] = await StellarPlatform.chainFromRpc(this.provider);
+    if (served !== this.network)
+      throw new Error(`Stellar tx ${txid} is for ${this.network}, but the RPC serves ${served}`);
+
     const tx = await this.provider.getTransaction(txid);
     if (tx.status === "NOT_FOUND")
       throw new Error(
