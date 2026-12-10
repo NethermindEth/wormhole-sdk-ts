@@ -1,4 +1,4 @@
-import { Keypair, extractBaseAddress, rpc as SorobanRpc } from "@stellar/stellar-sdk";
+import { Keypair, Transaction, extractBaseAddress, rpc as SorobanRpc } from "@stellar/stellar-sdk";
 import type {
   Network,
   SignAndSendSigner,
@@ -22,10 +22,12 @@ export type StellarSignerOptions = {
 /**
  * Creates a signer that signs with `secretKey` and submits through `rpc`.
  *
- * The signer refuses a transaction for another network than `rpc` serves, whose transaction or
- * operation source is another account, with no upper time bound, with a fee above `maxFee`, or
- * that holds anything but one `invokeHostFunction` operation. Sign a `restoreFootprint` or
- * `extendFootprintTtl` transaction with stellar-sdk directly.
+ * The signer refuses a transaction labelled for another network than `rpc` serves, whose
+ * transaction or operation source is another account, with no upper time bound or one more than
+ * five minutes away, with a fee above `maxFee`, or that holds anything but one
+ * `invokeHostFunction` operation. Sign a `restoreFootprint` or `extendFootprintTtl` transaction
+ * with stellar-sdk directly. It checks, signs and sends its own copy of each transaction, so the
+ * caller's transaction stays unsigned.
  */
 export async function getStellarSigner(
   rpc: SorobanRpc.Server,
@@ -71,26 +73,33 @@ export class StellarSigner<N extends Network, C extends StellarChains>
   async signAndSend(txs: UnsignedTransaction<N, C>[]): Promise<TxHash[]> {
     const [network] = await StellarPlatform.chainFromRpc(this._rpc);
     // Every transaction is checked before the first is signed, so a refused one never leaves the
-    // call half sent.
-    const transactions = txs.map((utx) => {
-      const { transaction } = utx as StellarUnsignedTransaction<N, C>;
+    // call half sent. `Array.from` returns a plain array, whatever array type the caller passes.
+    const transactions = Array.from(txs, (utx) => {
       const refuse = (reason: string): never => {
         throw new Error(`StellarSigner refused ${utx.description}: ${reason}`);
       };
       if (utx.chain !== this._chain) refuse(`chain ${utx.chain} is not ${this._chain}`);
       if (utx.network !== network) refuse(`network ${utx.network} is not the RPC's ${network}`);
-      const passphrase = stellarNetworkPassphrase(utx.network);
-      if (transaction.networkPassphrase !== passphrase)
-        refuse(
-          `passphrase "${transaction.networkPassphrase}" is not ${utx.network}'s "${passphrase}"`,
-        );
+      // Check and sign a copy decoded from the bytes for the RPC's network: the caller's object can
+      // change after the checks, its getters need not match its bytes, and it never sees the
+      // keypair. `String` keeps an envelope object from being reused, and `new Transaction`
+      // refuses a fee bump.
+      const transaction = new Transaction(
+        String((utx as StellarUnsignedTransaction<N, C>).transaction.toXDR()),
+        stellarNetworkPassphrase(network),
+      );
       const source = extractBaseAddress(transaction.source);
       if (source !== this.address()) refuse(`source ${source} is not ${this.address()}`);
       // An operation's own source is the account its source-account auth entries authorize.
       const opSource = transaction.operations[0]?.source;
       if (opSource && extractBaseAddress(opSource) !== this.address())
         refuse(`operation source ${opSource} is not ${this.address()}`);
-      if (!Number(transaction.timeBounds?.maxTime)) refuse("it has no upper time bound");
+      const maxTime = Number(transaction.timeBounds?.maxTime);
+      if (!maxTime) refuse("it has no upper time bound");
+      // A later bound keeps the signed transaction valid for longer than sendAndConfirm waits
+      // (MAX_BOUND_WAIT_MS in platform.ts).
+      if (maxTime * 1000 > Date.now() + 5 * 60_000)
+        refuse(`its time bound ${maxTime} is more than five minutes away`);
       const ops = transaction.operations.map((op) => op.type).join(", ");
       if (ops !== "invokeHostFunction") refuse(`operations ${ops} are not one invokeHostFunction`);
       if (BigInt(transaction.fee) > this._maxFee)

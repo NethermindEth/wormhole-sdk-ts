@@ -1,12 +1,37 @@
-import { Networks, StrKey, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { jest } from "@jest/globals";
+import {
+  Account,
+  Networks,
+  Operation,
+  StrKey,
+  TransactionBuilder,
+  nativeToScVal,
+  xdr,
+} from "@stellar/stellar-sdk";
 import { UniversalAddress, createVAA } from "@wormhole-foundation/sdk-connect";
 import { StellarAddress } from "@wormhole-foundation/sdk-stellar";
 import { StellarWormholeCore } from "../../src/core.js";
 
 const CORE = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const OTHER = "CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA";
-const TXID = "3389e9f0f1a0b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b";
 const EMITTER = StrKey.decodeContract(CORE); // raw 32-byte contract id (the Core emitter form)
+const SOURCE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+// A testnet tx from SOURCE with sequence `seq`, and the hash it is looked up by.
+const build = (seq: string) =>
+  new TransactionBuilder(new Account(SOURCE, seq), {
+    fee: "100",
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(Operation.bumpSequence({ bumpTo: "0" }))
+    .setTimeout(0)
+    .build();
+const TX = build("41");
+const TXID = TX.hash().toString("hex");
+
+// A transaction envelope, decoded from XDR the way the RPC client decodes it.
+const envelopeOf = (t: { toEnvelope(): xdr.TransactionEnvelope }) =>
+  xdr.TransactionEnvelope.fromXDR(t.toEnvelope().toXDR());
 
 const symbol = (s: string) => nativeToScVal(s, { type: "symbol" });
 const u32 = (n: number) => nativeToScVal(n, { type: "u32" });
@@ -44,8 +69,8 @@ const publishedEvent = ({
     body: new xdr.ContractEventBody(0, new xdr.ContractEventV0({ topics, data })),
   });
 
-// The result meta of a Soroban transaction since protocol 23 (v4), and before it
-// (v3), decoded from XDR the way the RPC client decodes it.
+// The result meta of a Soroban transaction (v4 since protocol 23), decoded from
+// XDR the way the RPC client decodes it.
 const decoded = (meta: xdr.TransactionMeta) => xdr.TransactionMeta.fromXDR(meta.toXDR());
 const metaV4 = (events: xdr.ContractEvent[], diagnosticEvents: xdr.DiagnosticEvent[] = []) =>
   decoded(
@@ -64,24 +89,6 @@ const metaV4 = (events: xdr.ContractEvent[], diagnosticEvents: xdr.DiagnosticEve
       }),
     ),
   );
-const metaV3 = (events: xdr.ContractEvent[]) =>
-  decoded(
-    new xdr.TransactionMeta(
-      3,
-      new xdr.TransactionMetaV3({
-        ext: new xdr.ExtensionPoint(0),
-        txChangesBefore: [],
-        operations: [new xdr.OperationMeta({ changes: [] })],
-        txChangesAfter: [],
-        sorobanMeta: new xdr.SorobanTransactionMeta({
-          ext: new xdr.SorobanTransactionMetaExt(0),
-          events,
-          returnValue: xdr.ScVal.scvVoid(),
-          diagnosticEvents: [],
-        }),
-      }),
-    ),
-  );
 
 type ProviderOpts = {
   // The contract events of the transaction, held in v4 meta.
@@ -97,7 +104,12 @@ type ProviderOpts = {
 const providerWith = ({ events = [], tx = {}, reads = {} }: ProviderOpts) =>
   ({
     getNetwork: async () => ({ passphrase: Networks.TESTNET }),
-    getTransaction: async () => ({ status: "SUCCESS", resultMetaXdr: metaV4(events), ...tx }),
+    getTransaction: async () => ({
+      status: "SUCCESS",
+      envelopeXdr: envelopeOf(TX),
+      resultMetaXdr: metaV4(events),
+      ...tx,
+    }),
     simulateTransaction: async (tx: any) => {
       // The read-only builder puts exactly one InvokeHostFunction op on the tx.
       const method = tx.operations[0]!.func.invokeContract().functionName().toString();
@@ -148,14 +160,19 @@ describe("StellarWormholeCore.parse", () => {
     expect(id!.sequence).toBe(0n);
   });
 
-  it("reads the events from v3 meta", async () => {
-    const core = coreWith({ tx: { resultMetaXdr: metaV3([publishedEvent()]) } });
-    expect(await core.parseTransaction(TXID)).toHaveLength(1);
+  it.each(["inner", "outer"])("reads a fee bump looked up by its %s hash", async (which) => {
+    const bump = TransactionBuilder.buildFeeBumpTransaction(SOURCE, "200", TX, Networks.TESTNET);
+    const core = coreWith({ events: [publishedEvent()], tx: { envelopeXdr: envelopeOf(bump) } });
+    const txid = which === "inner" ? TXID : bump.hash().toString("hex");
+    expect(await core.parseTransaction(txid)).toHaveLength(1);
   });
 
-  it("reads a fee bump transaction", async () => {
-    const core = coreWith({ events: [publishedEvent()], tx: { feeBump: true } });
-    expect(await core.parseTransaction(TXID)).toHaveLength(1);
+  it("rejects an answer that holds another transaction", async () => {
+    const other = build("42");
+    const core = coreWith({ events: [publishedEvent()], tx: { envelopeXdr: envelopeOf(other) } });
+    await expect(core.parseMessages(TXID)).rejects.toThrow(
+      `The RPC answered Stellar tx ${TXID} with tx ${other.hash().toString("hex")}`,
+    );
   });
 
   it("accepts an uppercase hash", async () => {
@@ -228,6 +245,16 @@ describe("StellarWormholeCore.parse", () => {
     await expect(core.parseMessages(TXID)).rejects.toThrow(
       /not found yet, or older than this RPC's oldest ledger 50$/,
     );
+  });
+
+  it("rejects an RPC that serves another network before asking it for the tx", async () => {
+    const provider = providerWith({ events: [publishedEvent()] });
+    const getTransaction = jest.spyOn(provider, "getTransaction");
+    const core = new StellarWormholeCore("Mainnet", "Stellar", provider, { coreBridge: CORE });
+    await expect(core.parseTransaction(TXID)).rejects.toThrow(
+      `Stellar tx ${TXID} is for Mainnet, but the RPC serves Testnet`,
+    );
+    expect(getTransaction).not.toHaveBeenCalled();
   });
 
   it("throws rather than reporting no messages when the tx failed", async () => {

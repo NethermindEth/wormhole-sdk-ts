@@ -1,4 +1,4 @@
-import { UniversalAddress } from "@wormhole-foundation/sdk-connect";
+import { UniversalAddress, toNative } from "@wormhole-foundation/sdk-connect";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import { StellarAddress } from "../../src/address.js";
 
@@ -11,7 +11,9 @@ const CONTRACT_HASH = "0xd4e65a4d53b8465b30e7dd31ce1a8ed13d10c5b2791c570ccb6a126
 const ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
 const ACCOUNT_HASH = "0xf355bd88c1a5f8cc4b12dc1ee8345241aaa9922ac54fddb22cc485f28e8d0e8e";
 const MUXED = "MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFNZG";
-const SEED = Keypair.random().secret();
+const KEY = Keypair.random();
+const SEED = KEY.secret();
+const INVALID = "Invalid Stellar address: expected a G account or C contract StrKey";
 
 // The message of the error that constructing a StellarAddress from `input` throws.
 const errorFor = (input: string | Uint8Array) => {
@@ -45,37 +47,31 @@ describe("StellarAddress", () => {
       static readonly platform = "Stellar";
       readonly address = "not-an-address";
     }
-    expect(() => new StellarAddress(new Impostor() as any)).toThrow(
-      "Invalid Stellar address: not-an-address",
-    );
+    expect(() => new StellarAddress(new Impostor() as any)).toThrow(INVALID);
     expect(new StellarAddress(new StellarAddress(CONTRACT)).address).toBe(CONTRACT);
-  });
-
-  it("rejects an account with a bad checksum and a muxed account", () => {
-    const badChecksum = ACCOUNT.slice(0, -1) + (ACCOUNT.endsWith("A") ? "B" : "A");
-    expect(() => new StellarAddress(badChecksum)).toThrow(
-      `Invalid Stellar address: ${badChecksum}`,
-    );
-    expect(() => new StellarAddress(MUXED)).toThrow(`Invalid Stellar address: ${MUXED}`);
   });
 
   it.each([
     ["a secret seed", SEED],
+    ["a mistyped secret seed", SEED.slice(0, -1) + (SEED.endsWith("A") ? "B" : "A")],
     ["a quoted secret seed after a space", ` "${SEED}"`],
+    ["a secret seed after a label", `secret: ${SEED}`],
+    ["a secret seed after an underscore", `_${SEED}`],
+    ["a raw secret key in hex", KEY.rawSecretKey().toString("hex")],
     ["a secret seed in a Buffer", Buffer.from(SEED)],
-  ])("keeps %s out of its error", (_, input) => {
-    expect(errorFor(input)).not.toContain(SEED);
+    ["a secret seed in a Uint8Array", new Uint8Array(Buffer.from(SEED))],
+    ["a secret seed with its S mistyped as G", "G" + SEED.slice(1)],
+    ["an account with a bad checksum", ACCOUNT.slice(0, -1) + (ACCOUNT.endsWith("A") ? "B" : "A")],
+    ["a muxed account", MUXED],
+    ["text that is not an address", "not-an-address"],
+  ])("rejects %s without showing it", (_, input) => {
+    expect(errorFor(input)).toBe(INVALID);
   });
 
-  it("keeps a mistyped secret seed out of its error", () => {
-    const mistyped = SEED.slice(0, -1) + (SEED.endsWith("A") ? "B" : "A");
-    const message = errorFor(mistyped);
-    for (let i = 0; i + 20 <= mistyped.length; i++)
-      expect(message).not.toContain(mistyped.slice(i, i + 20));
-  });
-
-  it("names an invalid input that does not start with S", () => {
-    expect(errorFor("not-an-address")).toBe("Invalid Stellar address: not-an-address");
+  it("keeps a secret seed out of the error toNative throws", () => {
+    expect(() => toNative("Stellar", SEED)).toThrow(
+      new Error(`Error parsing address as a native Stellar address: ${INVALID}`),
+    );
   });
 
   it("treats the raw 32-byte core emitter as a separate, invertible identity", () => {

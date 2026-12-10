@@ -27,14 +27,9 @@ export class StellarAddress implements Address {
   constructor(address: AnyStellarAddress) {
     const text = StellarAddress.instanceof(address) ? address.address : address;
     if (typeof text !== "string" || !StellarAddress.isValidAddress(text)) {
-      // No address starts with S, but a secret seed does, valid or mistyped, and a pasted one
-      // may follow spaces or quotes. The test runs on the text the error would print, which for
-      // a Buffer is its decoded text.
-      const printed = String(text);
-      const shown = /^\W*S/.test(printed)
-        ? "it looks like a secret seed, so it is not shown"
-        : printed;
-      throw new Error(`Invalid Stellar address: ${shown}`);
+      // The input is never shown: a secret seed, even mistyped or inside other text, can look
+      // like a mistyped address.
+      throw new Error("Invalid Stellar address: expected a G account or C contract StrKey");
     }
     this.address = text;
   }

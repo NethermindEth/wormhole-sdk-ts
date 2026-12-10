@@ -17,7 +17,7 @@ const CONTRACT = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const BOUND = 1_800_000_000; // the transaction's maxTime, in Unix seconds
 
 // A tx with sequence 42 from SOURCE, valid until maxTime (0 means no upper bound).
-const build = (maxTime: number) =>
+const build = (maxTime: number | string) =>
   new TransactionBuilder(new Account(SOURCE, "41"), {
     fee: "100",
     networkPassphrase: Networks.TESTNET,
@@ -118,6 +118,14 @@ describe("StellarPlatform.sendAndConfirm", () => {
     },
   );
 
+  it("polls when the lookup after a send error does not answer", async () => {
+    const rpc = rpcWith({
+      send: { status: "ERROR", errorResult: errorResult(xdr.TransactionResultResult.txBadAuth()) },
+      polls: [new Error("socket hang up"), landed(tx)],
+    });
+    expect(await outcome(rpc)).toBe(HASH);
+  });
+
   it.each([
     ["DUPLICATE", { status: "DUPLICATE" }, tx],
     [
@@ -161,8 +169,10 @@ describe("StellarPlatform.sendAndConfirm", () => {
       feeBump,
     ],
     ["a thrown send", new Error("socket hang up"), tx],
-  ])("polls after %s and reports success", async (_, send, t) => {
-    expect(await outcome(rpcWith({ send, polls: [landed(t)] }), t)).toBe(t.hash().toString("hex"));
+  ])("looks up after %s and reports success", async (_, send, t) => {
+    const rpc = rpcWith({ send, polls: [landed(t)] });
+    expect(await outcome(rpc, t)).toBe(t.hash().toString("hex"));
+    expect(rpc.getTransaction).toHaveBeenCalledTimes(1);
   });
 
   it("polls through TRY_AGAIN_LATER and NOT_FOUND until success", async () => {
@@ -174,7 +184,7 @@ describe("StellarPlatform.sendAndConfirm", () => {
   });
 
   it("reports failure when the tx fails on chain", async () => {
-    expect(await outcome(rpcWith({ polls: [{ status: "FAILED" }] }))).toEqual(
+    expect(await outcome(rpcWith({ polls: [{ ...landed(tx), status: "FAILED" }] }))).toEqual(
       new Error(`Stellar tx ${HASH} failed: FAILED`),
     );
   });
@@ -206,6 +216,17 @@ describe("StellarPlatform.sendAndConfirm", () => {
     });
   });
 
+  it("waits for the rpc to show the bound passing when the local clock runs ahead", async () => {
+    jest.setSystemTime((BOUND + 120) * 1000);
+    const rpc = rpcWith({
+      polls: [...Array(90).fill(notFound(BOUND - 30, 100)), notFound(BOUND + 1, 101)],
+      accounts: [accountAt(101, "41")],
+    });
+    expect(await outcome(rpc)).toEqual(
+      new Error(`Stellar tx ${HASH} failed: expired at time bound ${BOUND}`),
+    );
+  });
+
   it.each([
     ["the tx's sequence is consumed", accountAt(101, "42")],
     ["the source account is gone", { latestLedger: 101, entries: [] }],
@@ -229,7 +250,16 @@ describe("StellarPlatform.sendAndConfirm", () => {
   ])("reports an unknown outcome at the limit when the rpc's close time is %s", async (_, poll) => {
     const error = await outcome(rpcWith({ polls: [poll], accounts: [accountAt(100, "41")] }));
     expect(error).toBeInstanceOf(StellarTxOutcomeUnknownError);
-    expect(Date.now()).toBeGreaterThanOrEqual((BOUND + 60) * 1000);
+    expect(Date.now()).toBe((BOUND - 30 + 5 * 60 + 60) * 1000);
+  });
+
+  it("gives up on an rpc call that does not answer and polls again", async () => {
+    const stalled = new Promise(() => {});
+    const rpc = {
+      sendTransaction: () => stalled,
+      getTransaction: jest.fn().mockReturnValueOnce(stalled).mockResolvedValue(landed(tx)),
+    };
+    expect(await outcome(rpc)).toBe(HASH);
   });
 
   it("keeps the first rpc error as the cause of an unknown outcome", async () => {
@@ -261,6 +291,21 @@ describe("StellarPlatform.sendAndConfirm", () => {
     expect(rpc.getTransaction.mock.calls).toEqual([[HASH]]);
   });
 
+  it.each(["SUCCESS", "FAILED"])(
+    "does not report another tx that the RPC answers the lookup with as %s",
+    async (status) => {
+      const other = build(BOUND + 1);
+      const rpc = rpcWith({ polls: [{ ...landed(other), status }] });
+      expect(await outcome(rpc)).toMatchObject({
+        name: "StellarTxOutcomeUnknownError",
+        hash: HASH,
+        cause: new Error(
+          `The RPC answered Stellar tx ${HASH} with tx ${other.hash().toString("hex")}`,
+        ),
+      });
+    },
+  );
+
   it("returns the hash of an envelope parsed by another copy of stellar-sdk", async () => {
     // Each copy has its own XDR classes and enum objects. A fee bump meets both envelope type
     // checks of stellar-base.
@@ -287,6 +332,13 @@ describe("StellarPlatform.sendAndConfirm", () => {
     });
     expect(Date.now()).toBeGreaterThanOrEqual((BOUND - 30 + 60) * 1000);
   });
+
+  it("stops waiting five minutes after the send for a later time bound", async () => {
+    const far = build("18446744073709551615");
+    const rpc = rpcWith({ polls: [notFound(BOUND + 100, 200)] });
+    expect(await outcome(rpc, far)).toMatchObject({ name: "StellarTxOutcomeUnknownError" });
+    expect(Date.now()).toBe((BOUND - 30 + 5 * 60 + 60) * 1000);
+  });
 });
 
 describe("StellarPlatform.chainFromRpc", () => {
@@ -307,6 +359,21 @@ describe("StellarPlatform.chainFromRpc", () => {
   });
 });
 
+describe("StellarPlatform.chainFromRpc after a stalled answer", () => {
+  it("gives up on it and asks again", async () => {
+    const rpc = {
+      getNetwork: jest
+        .fn()
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValue({ passphrase: Networks.TESTNET }),
+    };
+    const first = StellarPlatform.chainFromRpc(rpc as any).catch((e: unknown) => e);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(await first).toEqual(new Error("No RPC answer in 30000 ms"));
+    expect(await StellarPlatform.chainFromRpc(rpc as any)).toEqual(["Testnet", "Stellar"]);
+  });
+});
+
 describe("StellarPlatform.simulateRead", () => {
   it("refuses a read for another network than the rpc serves", async () => {
     const rpc = {
@@ -317,6 +384,14 @@ describe("StellarPlatform.simulateRead", () => {
       StellarPlatform.simulateRead(rpc as any, "Testnet", CONTRACT, "decimals"),
     ).rejects.toThrow("Read of decimals is for Testnet, but the RPC serves Mainnet");
     expect(rpc.simulateTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses a contract id that is not a C contract without showing it", async () => {
+    const seed = Keypair.random().secret();
+    const rpc = { getNetwork: async () => ({ passphrase: Networks.TESTNET }) };
+    await expect(
+      StellarPlatform.simulateRead(rpc as any, "Testnet", seed, "decimals"),
+    ).rejects.toThrow(new Error("Invalid contract id: expected a C contract StrKey"));
   });
 
   it("throws when a successful simulation has no result", async () => {
@@ -335,12 +410,15 @@ describe("StellarPlatform token reads", () => {
     jest.spyOn(StellarPlatform, "simulateRead").mockResolvedValue(value);
   afterEach(() => jest.restoreAllMocks());
 
-  it.each([5, null])("getBalance refuses a balance of %p", async (value) => {
-    reads(value);
-    await expect(
-      StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
-    ).rejects.toThrow(`Expected an i128 balance from ${CONTRACT}`);
-  });
+  it.each([5, null, 2n ** 127n, -(2n ** 127n) - 1n])(
+    "getBalance refuses a balance of %p",
+    async (value) => {
+      reads(value);
+      await expect(
+        StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
+      ).rejects.toThrow(`Expected an i128 balance from ${CONTRACT}`);
+    },
+  );
 
   it("getBalance refuses a secret seed as the wallet before any read", async () => {
     const read = reads(5n);
@@ -357,12 +435,15 @@ describe("StellarPlatform token reads", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("getBalance returns an i128 balance", async () => {
-    reads(5n);
-    expect(
-      await StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
-    ).toBe(5n);
-  });
+  it.each([5n, 2n ** 127n - 1n, -(2n ** 127n)])(
+    "getBalance returns an i128 balance of %p",
+    async (value) => {
+      reads(value);
+      expect(
+        await StellarPlatform.getBalance("Testnet", "Stellar", {} as any, SOURCE, CONTRACT),
+      ).toBe(value);
+    },
+  );
 
   it.each([256, -1, "7"])("getDecimals refuses decimals of %p", async (value) => {
     reads(value);
@@ -378,6 +459,8 @@ describe("StellarPlatform token reads", () => {
 });
 
 describe("StellarPlatform.getRpc", () => {
+  afterEach(() => jest.restoreAllMocks());
+
   it("refuses a plain http rpc on Mainnet", () => {
     const { Stellar } = networkPlatformConfigs("Mainnet", "Stellar");
     const platform = new StellarPlatform("Mainnet", {
@@ -388,5 +471,25 @@ describe("StellarPlatform.getRpc", () => {
 
   it("allows the default plain http rpc on Devnet", () => {
     expect(new StellarPlatform("Devnet").getRpc("Stellar")).toBeInstanceOf(SorobanRpc.Server);
+  });
+
+  // stellar-sdk's RPC client never cancels a request on its own.
+  it("gives every request a 30-second deadline", async () => {
+    const timeout = jest.spyOn(AbortSignal, "timeout");
+    const rpc = new StellarPlatform("Devnet").getRpc("Stellar");
+    let signal: unknown;
+    rpc.httpClient.defaults.adapter = async (config) => {
+      signal = (config as { signal?: AbortSignal }).signal;
+      return {
+        data: { jsonrpc: "2.0", id: 1, result: { status: "healthy" } },
+        headers: {},
+        config,
+        status: 200,
+        statusText: "OK",
+      };
+    };
+    await rpc.getHealth();
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    expect(signal).toBe(timeout.mock.results[0]!.value);
   });
 });
