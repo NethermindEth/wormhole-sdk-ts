@@ -243,6 +243,7 @@
     }
   },
   "dependencies": {
+    "@stellar/stellar-sdk": "^14.3.1",
     "@wormhole-foundation/sdk-base": "1.20.0",
     "@wormhole-foundation/sdk-definitions": "1.20.0",
     "@wormhole-foundation/sdk-connect": "1.20.0",
