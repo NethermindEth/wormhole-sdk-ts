@@ -455,4 +455,21 @@ describe("StellarPlatform.getRpc", () => {
   it("allows the default plain http rpc on Devnet", () => {
     expect(new StellarPlatform("Devnet").getRpc("Stellar")).toBeInstanceOf(SorobanRpc.Server);
   });
+
+  it("sets a deadline on every request", async () => {
+    const rpc = new StellarPlatform("Devnet").getRpc("Stellar");
+    let signal: unknown;
+    rpc.httpClient.defaults.adapter = async (config) => {
+      signal = config.signal;
+      return {
+        data: { jsonrpc: "2.0", id: 1, result: { status: "healthy" } },
+        headers: {},
+        config,
+        status: 200,
+        statusText: "OK",
+      };
+    };
+    await rpc.getHealth();
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
 });

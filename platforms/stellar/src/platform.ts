@@ -57,7 +57,8 @@ const MAX_BOUND_WAIT_MS = 5 * 60_000;
 
 // How long the platform waits for one RPC call before it counts as failed, so a stalled RPC cannot
 // hang a read, a send or the wait for its outcome. stellar-sdk's RPC client ignores its own
-// `timeout` option.
+// `timeout` option, so getRpc also sets this deadline on every request of the clients it creates,
+// which covers the calls protocol bindings make on them.
 const RPC_CALL_TIMEOUT_MS = 30_000;
 
 // Settles as `call` does, or rejects when `call` has not settled within RPC_CALL_TIMEOUT_MS.
@@ -117,7 +118,12 @@ export class StellarPlatform<N extends Network>
     const config = this.config[chain];
     if (!config) throw new Error("No configuration available for chain: " + chain);
     // Plain http is allowed only on Devnet, a local network; stellar-sdk refuses it elsewhere.
-    return new SorobanRpc.Server(config.rpc, { allowHttp: this.network === "Devnet" });
+    const rpc = new SorobanRpc.Server(config.rpc, { allowHttp: this.network === "Devnet" });
+    rpc.httpClient.interceptors.request.use((request) => ({
+      signal: AbortSignal.timeout(RPC_CALL_TIMEOUT_MS),
+      ...request,
+    }));
+    return rpc;
   }
 
   getChain<C extends StellarChains>(chain: C, rpc?: SorobanRpc.Server): StellarChain<N, C> {
