@@ -10,8 +10,8 @@ import {
   TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
-import { StellarPlatform } from "../../src/platform.js";
-import { StellarSigner, getStellarSigner } from "../../src/signer.js";
+import { StellarPlatform, StellarTxOutcomeUnknownError } from "../../src/platform.js";
+import { StellarSignAndSendError, StellarSigner, getStellarSigner } from "../../src/signer.js";
 import type { StellarSignerOptions } from "../../src/signer.js";
 import { StellarUnsignedTransaction } from "../../src/unsignedTransaction.js";
 
@@ -203,5 +203,53 @@ describe("StellarSigner", () => {
   it("signs a fee up to the maxFee it was given", async () => {
     const signer = await signerOn(Networks.TESTNET, { maxFee: 100_000_000n });
     expect(await signer.signAndSend([call({ fee: "60000000" })])).toHaveLength(1);
+  });
+
+  describe("when a send in the batch throws", () => {
+    const hashOf = (utx: ReturnType<typeof call>) => utx.transaction.hash().toString("hex");
+
+    it("returns every hash when none throws", async () => {
+      const txs = [call(), call({ fee: "200" }), call({ fee: "300" })];
+      expect(await (await signerOn()).signAndSend(txs)).toEqual(txs.map(hashOf));
+    });
+
+    it("carries the hashes that landed and the send's error, and sends no more", async () => {
+      const txs = [call(), call({ fee: "200" }), call({ fee: "300" })];
+      const failed = new Error("Stellar tx failed");
+      sent.mockImplementation(async (_, tx) => {
+        if (tx.fee === "200") throw failed;
+        return tx.hash().toString("hex");
+      });
+      const error = await (await signerOn()).signAndSend(txs).catch((e) => e);
+      expect(error).toBeInstanceOf(StellarSignAndSendError);
+      expect(error.landed).toEqual([hashOf(txs[0]!)]);
+      expect(error.cause).toBe(failed);
+      expect(error.message).toMatch(/tx 2 of the batch .* 1 landed: Stellar tx failed$/);
+      expect(sent).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps an unknown outcome identifiable with its hash and time bound", async () => {
+      const txs = [call(), call({ fee: "200" }), call({ fee: "300" })];
+      const unknown = new StellarTxOutcomeUnknownError(hashOf(txs[1]!), 123);
+      sent.mockImplementation(async (_, tx) => {
+        if (tx.fee === "200") throw unknown;
+        return tx.hash().toString("hex");
+      });
+      const error = await (await signerOn()).signAndSend(txs).catch((e) => e);
+      expect(error.landed).toEqual([hashOf(txs[0]!)]);
+      expect(error.cause).toBe(unknown);
+      expect(error.cause).toBeInstanceOf(StellarTxOutcomeUnknownError);
+      expect(error.cause).toMatchObject({ hash: hashOf(txs[1]!), maxTime: 123 });
+    });
+
+    it("carries no hash when the first send throws", async () => {
+      const failed = new Error("rejected");
+      sent.mockRejectedValue(failed);
+      const error = await (await signerOn()).signAndSend([call(), call()]).catch((e) => e);
+      expect(error).toBeInstanceOf(StellarSignAndSendError);
+      expect(error.landed).toEqual([]);
+      expect(error.cause).toBe(failed);
+      expect(sent).toHaveBeenCalledTimes(1);
+    });
   });
 });
