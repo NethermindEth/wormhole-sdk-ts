@@ -20,6 +20,31 @@ export type StellarSignerOptions = {
 };
 
 /**
+ * Thrown by {@link StellarSigner.signAndSend} when one of its transactions fails or its outcome is
+ * unknown, so the caller knows which earlier ones landed and does not send them again.
+ *
+ * `cause` is the send's own error, left as it was: test it, not this error, for
+ * `StellarTxOutcomeUnknownError`, whose hash may still land. Transactions after the failed
+ * one were not sent. A transaction the signer refuses throws before any is sent, so it is not
+ * reported this way.
+ */
+export class StellarSignAndSendError extends Error {
+  constructor(
+    /** The hashes of the transactions that landed before it, in order; empty for the first. */
+    readonly landed: TxHash[],
+    cause: unknown,
+  ) {
+    super(
+      `Stellar tx ${landed.length + 1} of the batch did not confirm, ${landed.length} landed: ${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+      { cause },
+    );
+    this.name = "StellarSignAndSendError";
+  }
+}
+
+/**
  * Creates a signer that signs with `secretKey` and submits through `rpc`.
  *
  * The signer refuses a transaction labelled for another network than `rpc` serves, whose
@@ -112,7 +137,13 @@ export class StellarSigner<N extends Network, C extends StellarChains>
       // The signer signs only the envelope, which authorizes the source account's auth entries
       // and no other address's.
       transaction.sign(this.#keypair);
-      txhashes.push(await StellarPlatform.sendAndConfirm(this._rpc, transaction));
+      try {
+        txhashes.push(await StellarPlatform.sendAndConfirm(this._rpc, transaction));
+      } catch (cause) {
+        // Wrap rather than add the hashes to `cause`: an RPC error object can be shared between
+        // calls, and the wrapper gives every send failure one shape, the first's included.
+        throw new StellarSignAndSendError(txhashes, cause);
+      }
     }
     return txhashes;
   }
