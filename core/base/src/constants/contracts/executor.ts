@@ -29,6 +29,7 @@ export const executorContracts = [[
     ["Sui",             "0xdb0fe8bb1e2b5be628adbea0636063325073e1070ee11e4281457dfd7f158235"],
     ["Unichain",        "0x764dD868eAdD27ce57BCB801E4ca4a193d231Aed"],
     ["Worldchain",      "0x8689b4E6226AdC8fa8FF80aCc3a60AcE31e8804B"],
+    ["Xlayer",          "0x43e61e718543655Be57924c4c67aa452ad8127C7"],
     ["XRPLEVM",         "0x8345E90Dcd92f5Cf2FAb0C8E2A56A5bc2c30d896"],
     ["Monad",           "0xC04dE634982cAdF2A677310b73630B7Ac56A3f65"],
     ["MegaETH",         "0xD405E0A1f3f9edc25Ea32d0B079d6118328b2EcB"],
@@ -37,7 +38,9 @@ export const executorContracts = [[
     ["Tempo",           "0xA3640464E5543182E5F587f346B6Ac1E604d1625"],
     ["Nexus",           "0x3370b6462012a5cAEc48b2707641617A7Ce0Bb27"],
     ["Arc",             "0xCD6b0d9635862e715FD8e2df335f8D0fF20Bb798"],
-    ["Hydration",       "0xd633d8d1ceee8c8252196d44857c0f41b8dcb0d9"]
+    ["Robinhood",       "0xd19aAd5a69F7D35Cee169D9D90e1BbCB795ABB38"],
+    ["Hydration",       "0xd633d8d1ceee8c8252196d44857c0f41b8dcb0d9"],
+    ["Elysium",         "0x919BB0d1368C1E61dcB4d351258bDd2D1D43a4Bc"]
   ]], [
   "Testnet", [
     ["Aptos",           "0x139717c339f08af674be77143507a905aa28cbc67a0e53e7095c07b630d73815"],

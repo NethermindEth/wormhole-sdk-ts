@@ -21,6 +21,7 @@ const platformAndChainsEntries = [[
     "OptimismSepolia",
     "Holesky",
     "PolygonSepolia",
+    "Xlayer",
     "Linea",
     "Berachain",
     "Seievm",
@@ -44,7 +45,9 @@ const platformAndChainsEntries = [[
     "Tempo",
     "Nexus",
     "Arc",
+    "Robinhood",
     "Hydration",
+    "Elysium",
   ]], [
   "Solana", [
     "Solana",

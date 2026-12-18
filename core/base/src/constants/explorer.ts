@@ -251,12 +251,32 @@ const explorerConfig = [[
       }
     ],
     [
-      "Hydration", {
-        name: "Hydration Explorer",
-        baseUrl: "https://hydration.subscan.io/",
+      "Robinhood", {
+        name: "Robinhood Chain Explorer",
+        baseUrl: "https://robinhoodchain.blockscout.com/",
         endpoints: {
           tx: "tx/",
+          account: "address/"
+        }
+      }
+    ],
+    [
+      "Hydration", {
+        name: "Hydration Explorer",
+        baseUrl: "https://hydration-explorer.neckwork.net/",
+        endpoints: {
+          tx: "extrinsic/",
           account: "account/"
+        }
+      }
+    ],
+    [
+      "Elysium", {
+        name: "Elysium Explorer",
+        baseUrl: "https://elysium.kinetiq.xyz/",
+        endpoints: {
+          tx: "tx/",
+          account: "address/"
         }
       }
     ],
@@ -487,6 +507,16 @@ const explorerConfig = [[
       "Arc", {
         name: "Arc Testnet Explorer",
         baseUrl: "https://testnet.arcscan.app/",
+        endpoints: {
+          tx: "tx/",
+          account: "address/"
+        }
+      }
+    ],
+    [
+      "Robinhood", {
+        name: "Robinhood Chain Testnet Explorer",
+        baseUrl: "https://explorer.testnet.chain.robinhood.com/",
         endpoints: {
           tx: "tx/",
           account: "address/"

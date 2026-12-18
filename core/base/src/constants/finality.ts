@@ -32,6 +32,7 @@ const finalityThresholds = [
   ["Optimism",   512],
   ["Base",       512],
   ["Arbitrum",   4096], // TODO: validate, this is inferred from vaa metrics timing
+  ["Xlayer",     1500], // finalized tag lags ~1,420-1,470 blocks (~24min at 1s blocks), measured Dec 2026
   ["Worldchain", 512],
   ["Polygon",    2],  // ~5s finality
   // Single block finality
@@ -79,7 +80,9 @@ const finalityThresholds = [
   ["Tempo",      1],
   ["Nexus",      1],
   ["Arc",        1],
-  ["Hydration",  5], // Inferred from Polkadot 
+  ["Robinhood",  4096], // ~100ms blocks; matches other sub-second L2s (Converge, MegaETH)
+  ["Hydration",  5], // Inferred from Polkadot
+  ["Elysium",    4096], // Arbitrum Orbit (AnyTrust) settling to HyperEVM; matches other Orbit chains (Robinhood, Converge, Plume)
   // Testnets
   ["Sepolia", 72],
   ["ArbitrumSepolia", 4096],
@@ -130,6 +133,7 @@ const blockTimeMilliseconds = [
   ["Solana",              400],
   ["Sui",               3_000],
   ["Unichain",          1_000],
+  ["Xlayer",            1_000],
   ["Worldchain",        2_000],
   ["Ink",               1_000],
   ["Wormchain",         5_000],
@@ -159,7 +163,9 @@ const blockTimeMilliseconds = [
   ["Tempo",             1_000],
   ["Nexus",             1_000],
   ["Arc",               1_000],
+  ["Robinhood",           100],
   ["Hydration",        30_000],
+  ["Elysium",             200], // docs: 100-200ms blocks
 ] as const satisfies MapLevel<Chain, number>;
 
 /** The amount of time between block production, in milliseconds  */
