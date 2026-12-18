@@ -38,6 +38,7 @@ const chainNetworkNativeChainIdEntries = [
       ["Dymension",   "dymension_1100-1"],
       ["Provenance",  "pio-mainnet-1"],
       ["Noble",       "noble-1"],
+      ["Xlayer",      196n],
       ["Linea",       59144n],
       ["Berachain",   80094n],
       ["Seievm",      1329n],
@@ -63,7 +64,9 @@ const chainNetworkNativeChainIdEntries = [
       ["Tempo",       4217n],
       ["Nexus",       3946n],
       ["Arc",         5042n],
+      ["Robinhood",   4663n],
       ["Hydration",   222222n],
+      ["Elysium",     99901n],
       ["Btc",         "bitcoin-mainnet"]
     ],
   ],
@@ -127,7 +130,8 @@ const chainNetworkNativeChainIdEntries = [
       ["ZeroGravity",     16602n],
       ["Tempo",           42431n],
       ["Nexus",           3945n],
-      ["Arc",             5042002n]
+      ["Arc",             5042002n],
+      ["Robinhood",       46630n],
     ],
   ],
   [

@@ -32,6 +32,7 @@ const rpcConfig = [[
     ["Provenance",  "https://rpc.provenance.io/"],
     ["Noble",       "https://noble-rpc.polkachu.com/"],
     ["Linea",       "https://rpc.linea.build"],
+    ["Xlayer",      "https://xlayerrpc.okx.com/"],
     ["Klaytn",      "https://public-en.node.kaia.io"],
     ["Berachain",   "https://rpc.berachain.com"],
     ["Seievm",      "https://evm-rpc.sei-apis.com"],
@@ -57,7 +58,8 @@ const rpcConfig = [[
     ["Tempo",       "https://rpc.tempo.xyz"],
     ["Nexus",       "https://mainnet.rpc.nexus.xyz"],
     ["Arc",         "https://rpc.arc.network"],
-    ["Hydration",   "https://rpc.coke.hydration.cloud"],
+    ["Robinhood",   "https://rpc.mainnet.chain.robinhood.com"],
+    ["Hydration",   "https://hydration-rpc.n.dwellir.com"],
   ]], [
   "Testnet", [
     ["Bsc",             "https://data-seed-prebsc-1-s3.binance.org:8545"],
@@ -106,6 +108,7 @@ const rpcConfig = [[
     ["Tempo",           "https://rpc.moderato.tempo.xyz"],
     ["Nexus",           "https://testnet.rpc.nexus.xyz"],
     ["Arc",             "https://rpc.testnet.arc.network"],
+    ["Robinhood",       "https://rpc.testnet.chain.robinhood.com/rpc"],
   ]], [
   "Devnet", [
     ["Ethereum",  "http://eth-devnet:8545"],
